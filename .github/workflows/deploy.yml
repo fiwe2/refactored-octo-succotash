@@ -29,11 +29,9 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
-      # Checkout the GitHub Pages repository
       - name: Checkout Pages repository
         uses: actions/checkout@v4
 
-      # Download OpenFront source code
       - name: Checkout OpenFront source
         uses: actions/checkout@v4
         with:
@@ -41,29 +39,25 @@ jobs:
           ref: main
           path: source
 
-      # Install Node.js 24
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "24.22.2"
 
-      # Install npm 12
       - name: Install npm
         run: npm install --global --ignore-scripts npm@12.1.0
 
-      # Install dependencies
       - name: Install dependencies
         working-directory: source
         run: npm ci --ignore-scripts
 
-      # Build OpenFront frontend for your project Pages URL
       - name: Build OpenFront
         working-directory: source
         env:
           PAGES_BASE_PATH: /refactored-octo-succotash/
+          CDN_BASE: https://fiwe2.github.io/refactored-octo-succotash
         run: npm run build-prod
 
-      # Configure the Blitz backend
       - name: Configure OpenFront for Blitz
         working-directory: source
         env:
@@ -74,22 +68,20 @@ jobs:
           INSTANCE_LETTER: a
           NUM_WORKERS: "1"
           GIT_COMMIT: DEV
+          CDN_BASE: https://fiwe2.github.io/refactored-octo-succotash
         run: |
           npx tsx src/server/RenderStaticIndex.ts > static/index.rendered.html
           mv static/index.rendered.html static/index.html
           cp static/index.html static/404.html
 
-      # Configure GitHub Pages
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 
-      # Upload static frontend
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
           path: source/static
 
-      # Deploy website
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
