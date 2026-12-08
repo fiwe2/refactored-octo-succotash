@@ -4,11 +4,9 @@ name: Build and deploy OpenFront
 on:
   workflow_dispatch:
 
-  # Check the OpenFront source repository periodically.
   schedule:
     - cron: "*/15 * * * *"
 
-  # Also rebuild when the Pages repository itself changes.
   push:
     branches:
       - main
@@ -24,18 +22,18 @@ concurrency:
 
 jobs:
   deploy:
+    runs-on: ubuntu-latest
+
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
 
-    runs-on: ubuntu-latest
-
     steps:
-      # Check out the repository that hosts the Pages workflow.
+      # Checkout the GitHub Pages repository
       - name: Checkout Pages repository
         uses: actions/checkout@v4
 
-      # Download your actual OpenFront source code.
+      # Download OpenFront source code
       - name: Checkout OpenFront source
         uses: actions/checkout@v4
         with:
@@ -43,26 +41,29 @@ jobs:
           ref: main
           path: source
 
-      # OpenFront requires Node 24 and npm 12.
+      # Install Node.js 24
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "24.22.2"
 
-      - name: Install required npm version
+      # Install npm 12
+      - name: Install npm
         run: npm install --global --ignore-scripts npm@12.1.0
 
-      # Install OpenFront dependencies.
+      # Install dependencies
       - name: Install dependencies
         working-directory: source
         run: npm ci --ignore-scripts
 
-      # Generate the production frontend.
+      # Build OpenFront frontend for your project Pages URL
       - name: Build OpenFront
         working-directory: source
+        env:
+          PAGES_BASE_PATH: /refactored-octo-succotash/
         run: npm run build-prod
 
-      # Inject your Blitz server's address into the static HTML.
+      # Configure the Blitz backend
       - name: Configure OpenFront for Blitz
         working-directory: source
         env:
@@ -78,15 +79,17 @@ jobs:
           mv static/index.rendered.html static/index.html
           cp static/index.html static/404.html
 
-      # Publish the generated static site.
+      # Configure GitHub Pages
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 
+      # Upload static frontend
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
           path: source/static
 
-      - name: Deploy website
+      # Deploy website
+      - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
