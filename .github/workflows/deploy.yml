@@ -1,3 +1,4 @@
+
 name: Build and Deploy OpenFront to EdgeOne
 
 on:
@@ -24,52 +25,50 @@ jobs:
       NUM_WORKERS: 1
 
     steps:
-      # 1. Download the repository
-      - name: Checkout OpenFront
+      - name: Checkout OpenFront source
         uses: actions/checkout@v4
+        with:
+          repository: fiwe2/OpenFrontIO
+          ref: main
+          path: source
 
-      # 2. Install Node.js
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 24.22.2
 
-      # 3. Install the required npm version
       - name: Install npm 12
         run: npm install --global --ignore-scripts npm@12.1.0
 
-      # 4. Install project dependencies
       - name: Install dependencies
+        working-directory: source
         run: npm ci --ignore-scripts
 
-      # 5. Build OpenFront
       - name: Build OpenFront
+        working-directory: source
         run: npm run build-prod
 
-      # 6. Generate the configured homepage
       - name: Generate static homepage
+        working-directory: source
         run: |
           npx tsx src/server/RenderStaticIndex.ts > /tmp/openfront-index.html
           mv /tmp/openfront-index.html static/index.html
 
-      # 7. Check the output
       - name: Verify frontend
+        working-directory: source
         run: |
           test -f static/index.html
           echo "Frontend is ready!"
           ls -lah static
 
-      # 8. Install EdgeOne CLI
       - name: Install EdgeOne CLI
-        run: |
-          npm install --global edgeone@latest
-          edgeone -v
+        run: npm install --global edgeone@latest
 
-      # 9. Deploy to EdgeOne Makers
-      - name: Deploy to EdgeOne
+      - name: Deploy to EdgeOne Makers
         run: |
-          edgeone makers deploy ./static \
+          edgeone makers deploy ./source/static \
             -n openfrontio \
             -t "$EDGEONE_API_TOKEN"
         env:
           EDGEONE_API_TOKEN: ${{ secrets.EDGEONE_API_TOKEN }}
+
