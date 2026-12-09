@@ -32,17 +32,73 @@ jobs:
       - name: Checkout Pages repository
         uses: actions/checkout@v4
 
-      - name: Checkout OpenFront source
-        uses: actions/checkout@v4
-        with:
-          repository: fiwe2/OpenFrontIO
-          ref: main
-          path: source
-
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "24.22.2"
+
+      - name: Read official OpenFront production configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          curl -fsSL --retry 3 --retry-all-errors \
+            https://openfront.io/ \
+            -o /tmp/openfront-main.html
+
+          node <<'NODE'
+          const fs = require("node:fs");
+
+          const html = fs.readFileSync(
+            "/tmp/openfront-main.html",
+            "utf8"
+          );
+
+          function readConfig(name) {
+            const regex = new RegExp(
+              `\\b${name}["']?\\s*:\\s*["']([^"']*)["']`
+            );
+
+            const match = html.match(regex);
+
+            if (!match) {
+              throw new Error(
+                `Could not find ${name} in official OpenFront configuration`
+              );
+            }
+
+            return match[1];
+          }
+
+          const commit = readConfig("gitCommit");
+          const siteKey = readConfig("turnstileSiteKey");
+
+          if (!/^[a-f0-9]{40}$/i.test(commit)) {
+            throw new Error(`Invalid official commit: ${commit}`);
+          }
+
+          if (!siteKey) {
+            throw new Error("Official Turnstile site key is missing");
+          }
+
+          fs.appendFileSync(
+            process.env.GITHUB_ENV,
+            `OPENFRONT_COMMIT=${commit}\n` +
+            `OFFICIAL_TURNSTILE_SITE_KEY=${siteKey}\n`
+          );
+
+          console.log(
+            `Official OpenFront version: ${commit}`
+          );
+          NODE
+
+      - name: Checkout official OpenFront source
+        uses: actions/checkout@v4
+        with:
+          repository: openfrontio/OpenFrontIO
+          ref: ${{ env.OPENFRONT_COMMIT }}
+          path: source
+          submodules: false
 
       - name: Install npm
         run: npm install --global --ignore-scripts npm@12.1.0
@@ -58,20 +114,41 @@ jobs:
           CDN_BASE: https://fiwe2.github.io/refactored-octo-succotash
         run: npm run build-prod
 
-      - name: Configure OpenFront for Blitz
+      - name: Configure OpenFront for official multiplayer
         working-directory: source
         env:
-          GAME_ENV: dev
-          DOMAIN: openfront.fiwe.prod.page
-          GAME_HOST: openfront.fiwe.prod.page
-          SITE_HOST: fiwe2.github.io
-          INSTANCE_LETTER: a
-          NUM_WORKERS: "1"
-          GIT_COMMIT: DEV
+          GAME_ENV: prod
+          DOMAIN: openfront.io
+          GIT_COMMIT: ${{ env.OPENFRONT_COMMIT }}
+          TURNSTILE_SITE_KEY: ${{ env.OFFICIAL_TURNSTILE_SITE_KEY }}
           CDN_BASE: https://fiwe2.github.io/refactored-octo-succotash
         run: |
-          npx tsx src/server/RenderStaticIndex.ts > static/index.rendered.html
-          mv static/index.rendered.html static/index.html
+          set -euo pipefail
+
+          npx tsx src/server/RenderStaticIndex.ts \
+            --environment-only > /tmp/openfront-index.html
+
+          node <<'NODE'
+          const fs = require("node:fs");
+
+          const file = "/tmp/openfront-index.html";
+          let html = fs.readFileSync(file, "utf8");
+
+          const marker = /window\.BOOTSTRAP_CONFIG\s*=\s*\{/;
+
+          if (!marker.test(html)) {
+            throw new Error("BOOTSTRAP_CONFIG not found in generated HTML");
+          }
+
+          html = html.replace(
+            marker,
+            (opening) =>
+              `${opening}\n  siteHost: "openfront.io",`
+          );
+
+          fs.writeFileSync("static/index.html", html);
+          NODE
+
           cp static/index.html static/404.html
 
       - name: Configure GitHub Pages
