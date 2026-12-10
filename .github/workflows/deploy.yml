@@ -32,76 +32,68 @@ jobs:
       - name: Checkout Pages repository
         uses: actions/checkout@v4
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "24.22.2"
-
-      - name: Read official OpenFront production configuration
+      - name: Resolve official OpenFront version
+        id: version
         shell: bash
         run: |
           set -euo pipefail
 
-          curl -fsSL --retry 3 --retry-all-errors \
-            https://openfront.io/ \
-            -o /tmp/openfront-main.html
+          COMMIT=""
 
-          node <<'NODE'
-          const fs = require("node:fs");
+          # First try the official production server registry.
+          if curl -fsSL \
+            --connect-timeout 5 \
+            --max-time 10 \
+            "https://api.openfront.io/cluster.json?site=openfront.io" \
+            -o /tmp/openfront-cluster.json; then
 
-          const html = fs.readFileSync(
-            "/tmp/openfront-main.html",
-            "utf8"
-          );
+            COMMIT="$(node -e '
+              const data = require("/tmp/openfront-cluster.json");
+              process.stdout.write(data.latest || "");
+            ' 2>/dev/null || true)"
+          fi
 
-          function readConfig(name) {
-            const regex = new RegExp(
-              `\\b${name}["']?\\s*:\\s*["']([^"']*)["']`
-            );
+          # If unavailable, fall back to official GitHub main.
+          if [[ ! "$COMMIT" =~ ^[a-fA-F0-9]{40}$ ]]; then
+            echo "::warning::Production version unavailable; using official main."
 
-            const match = html.match(regex);
+            COMMIT="$(git ls-remote \
+              https://github.com/openfrontio/OpenFrontIO.git \
+              refs/heads/main | awk '{print $1}')"
+          fi
 
-            if (!match) {
-              throw new Error(
-                `Could not find ${name} in official OpenFront configuration`
-              );
-            }
+          if [[ ! "$COMMIT" =~ ^[a-fA-F0-9]{40}$ ]]; then
+            echo "::error::Could not determine OpenFront commit."
+            exit 1
+          fi
 
-            return match[1];
-          }
-
-          const commit = readConfig("gitCommit");
-          const siteKey = readConfig("turnstileSiteKey");
-
-          if (!/^[a-f0-9]{40}$/i.test(commit)) {
-            throw new Error(`Invalid official commit: ${commit}`);
-          }
-
-          if (!siteKey) {
-            throw new Error("Official Turnstile site key is missing");
-          }
-
-          fs.appendFileSync(
-            process.env.GITHUB_ENV,
-            `OPENFRONT_COMMIT=${commit}\n` +
-            `OFFICIAL_TURNSTILE_SITE_KEY=${siteKey}\n`
-          );
-
-          console.log(
-            `Official OpenFront version: ${commit}`
-          );
-          NODE
+          echo "Using OpenFront commit: $COMMIT"
+          echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
 
       - name: Checkout official OpenFront source
         uses: actions/checkout@v4
         with:
           repository: openfrontio/OpenFrontIO
-          ref: ${{ env.OPENFRONT_COMMIT }}
+          ref: ${{ steps.version.outputs.commit }}
           path: source
           submodules: false
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.2"
+
       - name: Install npm
         run: npm install --global --ignore-scripts npm@12.1.0
+
+      - name: Check Turnstile configuration
+        env:
+          TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
+        run: |
+          if [ -z "$TURNSTILE_SITE_KEY" ]; then
+            echo "::error::Add TURNSTILE_SITE_KEY to GitHub Actions Variables."
+            exit 1
+          fi
 
       - name: Install dependencies
         working-directory: source
@@ -110,17 +102,16 @@ jobs:
       - name: Build OpenFront
         working-directory: source
         env:
-          PAGES_BASE_PATH: /refactored-octo-succotash/
           CDN_BASE: https://fiwe2.github.io/refactored-octo-succotash
         run: npm run build-prod
 
-      - name: Configure OpenFront for official multiplayer
+      - name: Configure official multiplayer
         working-directory: source
         env:
           GAME_ENV: prod
           DOMAIN: openfront.io
-          GIT_COMMIT: ${{ env.OPENFRONT_COMMIT }}
-          TURNSTILE_SITE_KEY: ${{ env.OFFICIAL_TURNSTILE_SITE_KEY }}
+          GIT_COMMIT: ${{ steps.version.outputs.commit }}
+          TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
           CDN_BASE: https://fiwe2.github.io/refactored-octo-succotash
         run: |
           set -euo pipefail
@@ -134,16 +125,16 @@ jobs:
           const file = "/tmp/openfront-index.html";
           let html = fs.readFileSync(file, "utf8");
 
-          const marker = /window\.BOOTSTRAP_CONFIG\s*=\s*\{/;
+          const marker = /jwtAudience:\s*"openfront\.io",/;
 
           if (!marker.test(html)) {
-            throw new Error("BOOTSTRAP_CONFIG not found in generated HTML");
+            throw new Error("Could not find official API audience.");
           }
 
           html = html.replace(
             marker,
-            (opening) =>
-              `${opening}\n  siteHost: "openfront.io",`
+            (match) =>
+              `${match}\n        siteHost: "openfront.io",`
           );
 
           fs.writeFileSync("static/index.html", html);
